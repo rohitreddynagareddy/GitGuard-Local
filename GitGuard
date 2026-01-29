@@ -1,0 +1,73 @@
+GitGuard Local: The Intelligent Pre-Commit Hook
+1. Abstract
+The Problem: The "Shift Left" Illusion
+We talk about "Shifting Security Left," but in practice, we usually shift it to the CI/CD pipeline. By the time SonarQube or a security scanner catches a hardcoded secret or a PII violation, the code has already been pushed. The commit history is tainted, the secret is compromised, and the developer has to perform a messy "git scrubber" operation.
+Existing local tools (like git-secrets or trufflehog) rely on Regex (Regular Expressions). They are "dumb" tools—they flag password = "1234" but also falsely flag password = os.getenv("PASSWORD") if the regex is poorly written. They cause alert fatigue, leading developers to simply bypass them.
+The Solution: GitGuard Local
+GitGuard Local is an intelligent, context-aware pre-commit hook that acts as a dedicated Security Pair Programmer. Instead of looking for pattern matches, it uses a local Small Language Model (SLM) to read the staged changes just like a senior engineer would during a code review.
+It understands intent. It knows the difference between a hardcoded API key in a production config (Block) and a dummy key in a unit test (Allow). It catches vulnerability injections before git commit ever completes.
+Why Local is Non-Negotiable
+•	Speed & Flow: A developer cannot wait 30 seconds for a cloud API to scan their diff. Local inference on the NPU/GPU happens in <2 seconds.
+•	Privacy: Proprietary source code and potential secrets must never be sent to an external LLM for analysis. The analysis must happen inside the repo's secure boundary.
+•	Offline Capability: DevOps engineers often work in air-gapped or secure environments; the tool must function without internet access.
+________________________________________
+2. Outline (Expanded)
+Data Collection: The "Diff Reader"
+•	Staged Change Ingestion
+o	The hook runs git diff --staged to capture only what is about to be committed.
+o	Context Window Optimization: It grabs the surrounding 10 lines of code (not just the changed line) to give the AI context on variable usage.
+•	Environment Context
+o	Identifies the file type (.py, .tf, .yaml) and the directory path (e.g., tests/ vs. src/prod/).
+o	Checks for existing .gitignore or .gitattributes to understand what should be ignored.
+Feature Engineering: Anatomy of a Bad Commit
+•	Intent Classification
+o	Is this a Secret? Distinguishing between high-entropy strings (actual keys) and placeholders (e.g., "EXAMPLE_KEY").
+o	Is this PII? Identifying hardcoded emails, phone numbers, or IP addresses that look like customer data.
+•	Configuration Drift Detection
+o	Detecting changes that violate internal policy, such as "Opening Port 22 to 0.0.0.0/0" in a Terraform file.
+•	Code Quality "Smell" Test
+o	Flagging visible debug statements (e.g., print(user_password)) that were left in by accident.
+Models Implemented & Validation
+•	The Engine: Quantized Coding Model
+o	Using a 4-bit quantized version of DeepSeek-Coder-1.3B or StarCoder2-3B running locally via ollama or llama.cpp.
+o	These models are specifically trained on code and config files (YAML/JSON), making them far smaller and faster than generic chat models.
+•	The Workflow: The "Stop-the-Line" Protocol
+o	Input: The user types git commit -m "update config".
+o	Process: The hook intercepts the command. The AI scans the 150 lines of diff.
+o	Decision: The AI assigns a risk score.
+	Score 0 (Safe): Commit proceeds instantly.
+	Score 1 (Risk): Commit is blocked with an error message.
+•	Validation Loop
+o	Observe: The user is committing a file db_config.py with the line password = "SuperSecret123".
+o	Think: The model sees variable name "password" + high entropy string + file location src/. Verdict: Critical Risk.
+o	Act: Block commit. Display: "Blocked: Hardcoded secret detected in production file."
+Intervention Strategies (The Developer Experience)
+•	Level 1: The "Did You Mean?" (Warning)
+o	Trigger: Code looks sloppy but not dangerous (e.g., left a TODO or a print() statement).
+o	Action: Prints a warning to the console but allows the commit to proceed.
+•	Level 2: The "Blocker" (Error)
+o	Trigger: Clear security violation (Secrets, PII, wide-open firewall rules).
+o	Action: Hard stop. The commit fails. The user must fix the code or explicitly override.
+•	Level 3: The "Auto-Fixer" (Remediation)
+o	Trigger: The AI knows the correct pattern.
+o	Action: It offers a patch. "I see you hardcoded a key. Would you like me to replace it with os.getenv('API_KEY') and add the key to your local .env file instead? [Y/n]"
+________________________________________
+3. Real-World Challenges & Solutions
+Challenge	What Goes Wrong	The Proposed Solution
+Latency	Developers hate waiting. If the hook takes >5 seconds, they will uninstall it.	Diff-Only Analysis: We strictly limit the AI to analyzing changed chunks, not the whole file. We also implement a "Fast Path" regex pre-check: if no numbers/strings changed, skip the AI scan.
+False Positives	Blocking a valid commit (e.g., a unit test with dummy credentials).	Directory Awareness: The AI is instructed that anything inside /tests/ or /mock/ has relaxed security rules. We also support "Magic Comments" (e.g., # gitguard: ignore) to let seniors override the block.
+Model Hallucination	The AI flags safe code as dangerous, confusing the junior dev.	Conservative Thresholds: The model is tuned for High Precision rather than Recall. It is better to miss one edge case than to annoy the developer with 10 false alarms.
+Setup Friction	"It works on my machine but not yours."	Containerized Hook: The entire hook (model + logic) can be packaged as a Docker container or a self-contained binary, ensuring every dev on the team runs the exact same version.
+________________________________________
+4. Bonus Ideas: Future Capabilities
+•	Policy-as-Code Translator:
+o	Feed the AI your corporate PDF security policy ("Page 9: All S3 buckets must be encrypted"). The AI automatically converts this into a checking rule for your Terraform code.
+•	The "Mentor" Mode:
+o	For junior developers, GitGuard doesn't just block errors; it explains why using Socratic questioning. "You are using MD5 hashing. This is considered weak. Have you considered using SHA-256?"
+•	Auto-Commit Messages:
+o	Since the AI has already read and understood the diff to check for security, it can offer to write the git commit -m message for you, summarizing the changes accurately.
+________________________________________
+5. Closing Thought
+"Security shouldn't be a gatekeeper at the end of the process; it should be a pair programmer at the very beginning."
+GitGuard Local transforms the pre-commit hook from a nuisance into a superpower. It stops the leak before the ship even leaves the harbor, saving the DevOps team from the 3 AM panic of rotating compromised keys.
+
